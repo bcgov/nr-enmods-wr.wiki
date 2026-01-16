@@ -158,7 +158,7 @@ frontend/src/
 
 **Data Tables:**
 
-- `aqi_csv_import_operational` - Live searchable observations (40M+ rows, growing)
+- `aqi_csv_import_operational` - Live searchable observations (20M+ rows, growing)
 - `aqi_csv_import_staging` - Temporary staging area during imports
 - `aqi_csv_import_tmp` - Swap buffer during staging→operational transition
 
@@ -829,7 +829,7 @@ values                   5. User selects filters
   - lab_batch_id
   - specimen_name
 
-**Result:** Queries on 40M+ rows complete in <1 second
+**Result:** Queries on 20M+ rows complete in <1 second
 
 ---
 
