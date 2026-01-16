@@ -13,7 +13,7 @@
 
 ## Project Summary
 
-The Environmental Monitoring Data - WR (nr-enmods-wr) project is a full-stack application that manages environmental sampling observations and provides a searchable interface for retrieving water quality data. The system automates the ingestion of CSV data from AWS S3 buckets, processes it through staging and operational tables, and exposes search capabilities through a React frontend backed by a NestJS API.
+The Environmental Monitoring Data - WR (nr-enmods-wr) project is a full-stack application that manages environmental sampling observations and provides a searchable interface for retrieving water quality data. The system automates the ingestion of CSV observation data from AQI's S3 bucket, processes it through staging and operational tables, and exposes search capabilities through a React frontend backed by a NestJS API. It also exports spatial location data from AQI's APIs to NRS ObjectStore in multiple GIS formats.
 
 **Key Technologies:**
 
@@ -22,7 +22,7 @@ The Environmental Monitoring Data - WR (nr-enmods-wr) project is a full-stack ap
 - **Database:** PostgreSQL with PostGIS extensions
 - **Infrastructure:** Docker, Kubernetes/OpenShift, Flyway migrations
 - **Automation:** GitHub Actions with scheduled cron workflows
-- **Cloud Storage:** AWS S3 (ObjectStore)
+- **Cloud Storage:** AQI S3 (source data), NRS ObjectStore (spatial exports)
 
 ---
 
@@ -58,9 +58,9 @@ The system follows a modern microservices-inspired architecture with clear separ
          │
          ▼
 ┌─────────────────────────────────────────────────────────────┐
-│        AWS S3 (ObjectStore)                                 │
-│  - CSV data files from AQI system                           │
-│  - GeoPackage, GIS data, Field Visit data                   │
+│        AQI S3 & NRS ObjectStore                             │
+│  - CSV observation data files (from AQI S3)                 │
+│  - GeoPackage, GDB, CSV spatial exports (to NRS ObjectStore)│
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -206,44 +206,44 @@ Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│        DAILY SPATIAL EXPORT WORKFLOW (GeodataService)            │
+│        DAILY SPATIAL EXPORT WORKFLOW (GeodataService)             │
 │        Runs on: GEODATA_REFRESH_CRON schedule                    │
-│                                                                  │
+│                                                                   │
 │  1. FETCH EXTENDED ATTRIBUTES                                    │
 │     └─ Query AQI API for field metadata                          │
-│     └─ Get Closed Date, Established Date, Well Tag IDs           │
-│                                                                  │
+│     └─ Get Closed Date, Established Date, Well Tag IDs          │
+│                                                                   │
 │  2. FETCH PREVIOUS GEOPACKAGE                                    │
 │     └─ Load last successfully exported GeoPackage from S3        │
 │     └─ Track timestamp of last export                            │
-│                                                                  │
+│                                                                   │
 │  3. FETCH UPDATED SAMPLING LOCATIONS                             │
 │     └─ Query AQI API for locations modified since last export    │
 │     └─ Paginate through results (cursor-based)                   │
 │     └─ Transform to GeoJSON format                               │
-│                                                                  │
+│                                                                   │
 │  4. GENERATE NEW GEOPACKAGE                                      │
 │     └─ Create GeoPackage file with sampling locations            │
 │     └─ Include extended attributes (closed date, etc.)           │
 │     └─ Generate File Geodatabase (GDB) format                    │
 │     └─ Generate CSV export of locations                          │
-│                                                                  │
+│                                                                   │
 │  5. PERFORM SPATIAL ANALYSIS                                     │
 │     └─ Intersect new locations with existing boundaries          │
 │     └─ Generate derivative GeoPackage files                      │
 │     └─ Create location group hierarchies                         │
-│                                                                  │
-│  6. UPLOAD TO S3 (ObjectStore)                                   │
-│     └─ Upload GeoPackage files                                   │
-│     └─ Upload Geodatabase exports                                │
-│     └─ Upload CSV files                                          │
-│     └─ Store in: s3://bucket/folder/                             │
-│                                                                  │
+│                                                                   │
+│  6. UPLOAD TO NRS OBJECTSTORE                                    │
+│     └─ Upload GeoPackage files to NRS ObjectStore                │
+│     └─ Upload Geodatabase exports to NRS ObjectStore             │
+│     └─ Upload CSV files to NRS ObjectStore                       │
+│     └─ Store in: objectstore://bucket/folder/                    │
+│                                                                   │
 │  7. LOG FILE METADATA                                            │
 │     └─ Save file_name and date_created to FILE_INFO table        │
 │     └─ Track all exported files for next cycle                   │
 │     └─ Clean up temporary files from /tmp/geodata/               │
-│                                                                  │
+│                                                                   │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -251,18 +251,18 @@ Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 - **Service:** `GeodataService.processAndUpload()` (Cron decorator triggers it)
 - **Frequency:** Daily (default 2 AM PT, configurable via `GEODATA_REFRESH_CRON`)
-- **Data Source:** External AQI system API
-- **Destination:** AWS S3 ObjectStore + PostgreSQL (FileInfo table)
+- **Data Source:** AQI APIs (sampling locations and extended attributes)
+- **Destination:** NRS ObjectStore + PostgreSQL (FileInfo table)
 - **Time Zone:** America/Vancouver (Pacific Time)
 - **Duration:** Varies based on data volume (typically 15-30 minutes)
 
 **What Gets Exported:**
 
-- GeoPackage (.gpkg) files with spatial geometry
-- File Geodatabase (.gdb) format for GIS software
-- CSV exports of location data
-- Location group hierarchies
-- Extended attributes (well tags, dates, etc.)
+- GeoPackage files uploaded to NRS ObjectStore
+- File Geodatabase (.gdb) exports uploaded to NRS ObjectStore
+- CSV location exports uploaded to NRS ObjectStore
+- Location group hierarchies and spatial analysis derivatives
+- Extended attributes (well tags, closure dates, etc.)
 
 ---
 
@@ -272,25 +272,25 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│         WEEKLY OBSERVATION SYNC WORKFLOW                         │
+│         WEEKLY OBSERVATION SYNC WORKFLOW                          │
 │         CSV Files → Staging → Operational Table                  │
 │         Runs on: OBS_REFRESH_CRON schedule                       │
-│                                                                  │
-│  1. FETCH & LOAD                (S3 → PostgreSQL Staging)        │
-│     └─ Pull CSV files from S3 bucket                             │
+│                                                                   │
+│  1. FETCH & LOAD                (AQI S3 → PostgreSQL Staging)        │
+│     └─ Pull CSV files from AQI's S3 bucket                       │
 │     └─ Stream into AQI_CSV_IMPORT_STAGING table                  │
 │     └─ Log start time in S3_SYNC_LOG                             │
-│                                                                  │
+│                                                                   │
 │  2. REFRESH MATERIALIZED VIEWS  (Generate Dropdown Data)         │
 │     └─ Execute REFRESH on all 18 materialized views              │
 │     └─ Updates occur in ~seconds (based on staging data)         │
 │     └─ Ensures UI dropdowns show latest values                   │
-│                                                                  │
+│                                                                   │
 │  3. LOG SUCCESS METRICS        (Update S3_SYNC_LOG)              │
 │     └─ Record row counts, timestamps, processing duration        │
 │     └─ Calculate statistics (unique locations, date ranges, etc.)│
 │     └─ Store in S3_SYNC_LOG for monitoring                       │
-│                                                                  │
+│                                                                   │
 │  4. SWAP TABLES                (Staging → Operational)           │
 │     └─ Execute SQL function: run_aqi_table_swap()                │
 │     └─ Pre-build all indexes on STAGING table                    │
@@ -300,7 +300,7 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 │        - TMP → STAGING (reset for next week)                     │
 │     └─ Search service now queries fresh data                     │
 │     └─ Log completion time and swap status                       │
-│                                                                  │
+│                                                                   │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -373,12 +373,12 @@ The GeodataService fetches the latest sampling location data from the external A
 # Cron Schedule
 GEODATA_REFRESH_CRON="0 2 * * *"              # Daily at 2 AM
 
-# External AQI API
+# External AQI APIs
 BASE_URL_BC_API="https://bcenv-enmods-test.aqsamples.ca/api/"
 SAMPLING_LOCATIONS_ENDPOINT="v1/samplinglocations"
 EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
 
-# S3/ObjectStore Storage
+# NRS ObjectStore (destination for spatial exports)
 OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"
 OBJECTSTORE_BUCKET="enmods_test"              # Bucket name (test vs prod)
 OBJECTSTORE_FOLDER="Data_Catalogue_TEST"      # Folder within bucket
@@ -386,9 +386,9 @@ OBJECTSTORE_FOLDER="Data_Catalogue_TEST"      # Folder within bucket
 
 **Outputs:**
 
-- GeoPackage files in S3
-- File Geodatabase exports in S3
-- CSV location exports in S3
+- GeoPackage files uploaded to NRS ObjectStore
+- File Geodatabase exports uploaded to NRS ObjectStore
+- CSV location exports uploaded to NRS ObjectStore
 - `FILE_INFO` database table entries
 - Application logs with timing/diagnostics
 
@@ -408,11 +408,11 @@ OBJECTSTORE_FOLDER="Data_Catalogue_TEST"      # Folder within bucket
 
 **What It Does:**
 
-The observation sync pulls CSV files from S3, loads them into a staging table, refreshes dropdown data, and then atomically swaps the staging and operational tables to make the new data live.
+The observation sync pulls CSV files from AQI's S3 bucket, loads them into a staging table, refreshes dropdown data, and then atomically swaps the staging and operational tables to make the new data live.
 
-1. **Stream CSV from S3 to Staging Table**
+1. **Stream CSV from AQI S3 to Staging Table**
 
-   - Application reads CSV files from S3 bucket
+   - Application reads CSV files from AQI's S3 bucket
    - Parses CSV content
    - Transforms to match `AQI_CSV_IMPORT_STAGING` schema
    - Bulk inserts rows via TypeORM repository
@@ -559,12 +559,10 @@ The observation sync pulls CSV files from S3, loads them into a staging table, r
 ```env
 # Cron Schedule
 OBS_REFRESH_CRON="0 1 * * 0"                # Weekly Sunday 1 AM
-# (or use GEODATA_REFRESH_CRON if they're the same schedule)
 
-# S3/ObjectStore CSV Source
-OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"
-OBJECTSTORE_BUCKET="enmods_test"            # CSV files location
-OBJECTSTORE_FOLDER="Data_Catalogue_TEST"    # Folder path
+# AQI S3 (CSV observation data source)
+# CSV files are accessed from AQI's S3 bucket
+# Credentials configured separately for AQI S3 access
 ```
 
 **Outputs:**
@@ -643,14 +641,18 @@ AUTH_TOKEN="AUTH_TOKEN_VALUE"                # User auth token (secret!)
 ### S3 / Object Storage Configuration
 
 ```env
-# AWS S3 (ObjectStore) Credentials & Paths
-OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"  # S3 endpoint
-OBJECTSTORE_ACCESS_KEY="ACCESS_KEY"                  # S3 access key (secret!)
-OBJECTSTORE_SECRET_KEY="SECRET_KEY"                  # S3 secret key (secret!)
+# NRS ObjectStore (for spatial data exports)
+OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"  # NRS ObjectStore endpoint
+OBJECTSTORE_ACCESS_KEY="ACCESS_KEY"                  # ObjectStore access key (secret!)
+OBJECTSTORE_SECRET_KEY="SECRET_KEY"                  # ObjectStore secret key (secret!)
 OBJECTSTORE_BUCKET="enmods_test"                     # Bucket name (enmods_test, enmods_prod, etc.)
 OBJECTSTORE_FOLDER="Data_Catalogue_TEST"             # Folder path within bucket
 
-# Location data endpoints
+# AQI S3 (for CSV observation data source)
+# AQI provides CSV files in their S3 instance
+# Credentials configured separately for AQI S3 access
+
+# Location data endpoints (from AQI APIs)
 SAMPLING_LOCATIONS_ENDPOINT="v1/samplinglocations"
 SAMPLING_LOCATION_GROUPS_ENDPOINT="v1/samplinglocationgroups"
 EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
@@ -658,9 +660,10 @@ EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
 
 **What this does:**
 
-- Specifies which S3 bucket and folder to read CSV files from
-- Different credentials per environment (test vs prod)
-- Folder structure: `s3://enmods_test/Data_Catalogue_TEST/` (test) or `s3://enmods_prod/Data_Catalogue_PROD/` (prod)
+- **NRS ObjectStore:** Where spatial exports are uploaded (GeoPackage, GDB, CSV from `GeodataService`)
+- **AQI S3:** Source of CSV observation data files (imported weekly via `ObservationsService`)
+- **AQI APIs:** Source of sampling location and extended attribute data (queried daily by `GeodataService`)
+- Different credentials and bucket names per environment (test vs prod)
 - **Note:** `OBJECTSTORE_ACCESS_KEY` and `OBJECTSTORE_SECRET_KEY` are sensitive—store in secure environment variables only
 
 ---
@@ -671,8 +674,8 @@ EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
 # *** These are NOT in the provided .env but would be set in deployment configs ***
 # See values.yaml for production and test environments
 
-OBS_REFRESH_CRON="0 2 * * 0"           # Refresh observations every Sunday at 2 AM
-GEODATA_REFRESH_CRON="0 1 * * 0"       # Refresh geo/location data every Sunday at 1 AM
+OBS_REFRESH_CRON="0 1 * * 0"           # Sync CSV observations from AQI S3 every Sunday 1 AM
+GEODATA_REFRESH_CRON="0 2 * * *"        # Export spatial data to NRS ObjectStore daily 2 AM
 ```
 
 **Cron Format:** `minute hour day month dayofweek`
