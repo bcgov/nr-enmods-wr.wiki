@@ -158,7 +158,7 @@ frontend/src/
 
 **Data Tables:**
 
-- `aqi_csv_import_operational` - Live searchable observations
+- `aqi_csv_import_operational` - Live searchable observations (40M+ rows, growing)
 - `aqi_csv_import_staging` - Temporary staging area during imports
 - `aqi_csv_import_tmp` - Swap buffer during staging→operational transition
 
@@ -169,6 +169,10 @@ frontend/src/
 
 **Materialized Views (18 total):**
 
+Dropdown options are computed once per week via materialized views and cached in the database. This is necessary because the source `aqi_csv_import_operational` table contains **20+ million records and growing**, making it computationally expensive to calculate unique values on-demand.
+
+**Examples:**
+
 - `mv_aqi_sampling_agency` - Unique agencies collecting samples
 - `mv_aqi_project` - Projects and their names
 - `mv_aqi_analyzing_agency` - Labs analyzing samples
@@ -177,17 +181,100 @@ frontend/src/
 - `mv_aqi_location_*` - Location and location group hierarchies
 - And 6 more for methodology, QC, classification, and work orders
 
+**Why Materialized Views?**
+
+Querying 20 million operational records to extract unique values would be extremely slow if done on every page load. Instead:
+
+1. **Weekly refresh:** During the data sync job, all materialized views are rebuilt from fresh staging data
+2. **Pre-computed distinctness:** Each view contains only unique values for its category
+3. **Instant queries:** Frontend calls the materialized views API endpoint once at app startup
+4. **Redux caching:** Values are stored in Redux state and reused for the entire user session
+5. **Result:** Dropdown initialization takes milliseconds instead of seconds
+
 ---
 
 ## Data Workflow
 
-### Weekly ETL Pipeline
+The system has **TWO independent scheduled jobs** that work together:
 
-The system runs an automated data ingestion pipeline on a weekly schedule (configurable via cron expressions in environment variables):
+1. **Daily Spatial/Location Export** - Exports sampling location data and spatial analysis to GeoPackage files
+2. **Weekly Observation Data Sync** - Loads CSV observation data from external systems into the search database
+
+### Daily Spatial Data Export (GeodataService)
+
+Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│           WEEKLY SCHEDULED WORKFLOW                              │
+│        DAILY SPATIAL EXPORT WORKFLOW (GeodataService)            │
+│        Runs on: GEODATA_REFRESH_CRON schedule                    │
+│                                                                  │
+│  1. FETCH EXTENDED ATTRIBUTES                                    │
+│     └─ Query AQI API for field metadata                          │
+│     └─ Get Closed Date, Established Date, Well Tag IDs           │
+│                                                                  │
+│  2. FETCH PREVIOUS GEOPACKAGE                                    │
+│     └─ Load last successfully exported GeoPackage from S3        │
+│     └─ Track timestamp of last export                            │
+│                                                                  │
+│  3. FETCH UPDATED SAMPLING LOCATIONS                             │
+│     └─ Query AQI API for locations modified since last export    │
+│     └─ Paginate through results (cursor-based)                   │
+│     └─ Transform to GeoJSON format                               │
+│                                                                  │
+│  4. GENERATE NEW GEOPACKAGE                                      │
+│     └─ Create GeoPackage file with sampling locations            │
+│     └─ Include extended attributes (closed date, etc.)           │
+│     └─ Generate File Geodatabase (GDB) format                    │
+│     └─ Generate CSV export of locations                          │
+│                                                                  │
+│  5. PERFORM SPATIAL ANALYSIS                                     │
+│     └─ Intersect new locations with existing boundaries          │
+│     └─ Generate derivative GeoPackage files                      │
+│     └─ Create location group hierarchies                         │
+│                                                                  │
+│  6. UPLOAD TO S3 (ObjectStore)                                   │
+│     └─ Upload GeoPackage files                                   │
+│     └─ Upload Geodatabase exports                                │
+│     └─ Upload CSV files                                          │
+│     └─ Store in: s3://bucket/folder/                             │
+│                                                                  │
+│  7. LOG FILE METADATA                                            │
+│     └─ Save file_name and date_created to FILE_INFO table        │
+│     └─ Track all exported files for next cycle                   │
+│     └─ Clean up temporary files from /tmp/geodata/               │
+│                                                                  │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**Key Details:**
+
+- **Service:** `GeodataService.processAndUpload()` (Cron decorator triggers it)
+- **Frequency:** Daily (default 2 AM PT, configurable via `GEODATA_REFRESH_CRON`)
+- **Data Source:** External AQI system API
+- **Destination:** AWS S3 ObjectStore + PostgreSQL (FileInfo table)
+- **Time Zone:** America/Vancouver (Pacific Time)
+- **Duration:** Varies based on data volume (typically 15-30 minutes)
+
+**What Gets Exported:**
+
+- GeoPackage (.gpkg) files with spatial geometry
+- File Geodatabase (.gdb) format for GIS software
+- CSV exports of location data
+- Location group hierarchies
+- Extended attributes (well tags, dates, etc.)
+
+---
+
+### Weekly Observation Data Sync
+
+Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│         WEEKLY OBSERVATION SYNC WORKFLOW                         │
+│         CSV Files → Staging → Operational Table                  │
+│         Runs on: OBS_REFRESH_CRON schedule                       │
 │                                                                  │
 │  1. FETCH & LOAD                (S3 → PostgreSQL Staging)        │
 │     └─ Pull CSV files from S3 bucket                             │
@@ -217,173 +304,304 @@ The system runs an automated data ingestion pipeline on a weekly schedule (confi
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-### Detailed Step-by-Step Process
+**Key Details:**
 
-#### 1. **Stream CSV from S3 to Staging Table**
+- **Trigger:** Cron schedule via NestJS `@nestjs/schedule` module
+- **Frequency:** Weekly (configurable, default: Sunday 1 AM PT)
+- **Data Source:** CSV files in AWS S3 bucket
+- **Destination:** PostgreSQL observation tables + materialized views
+- **Atomicity:** Zero-downtime atomic table swap
+- **Fallback:** Previous operational data retained as backup during swap
 
-**What happens:**
+### Detailed Job Documentation
 
-- Cron job in `GeodataService` triggers based on `GEODATA_REFRESH_CRON` schedule
-- Connects to AWS S3 bucket (ObjectStore) with credentials from `.env`
-- Iterates through CSV files in the configured folder
-- For each file:
-  - Parses CSV content
-  - Transforms to match `AQI_CSV_IMPORT_STAGING` schema
-  - Bulk inserts rows via `observationRepository.bulkUpsert()`
-  - Tracks import in `S3_SYNC_LOG` table
+#### Daily Spatial Export Job
 
-**Key services involved:**
+**Cron Expression:** Controlled by `GEODATA_REFRESH_CRON` environment variable
 
-- `GeodataService.processAndUpload()` - Main cron handler
-- `ObservationsService.bulkUpsert()` - Database insertion
+**Example Schedules:**
 
-**Database state:**
+- `0 2 * * *` = Every day at 2 AM
+- `0 2 * * 0` = Every Sunday at 2 AM
+- `0 2 * * 1-5` = Every weekday at 2 AM
 
-- `AQI_CSV_IMPORT_STAGING` fills with fresh data
-- Original `AQI_CSV_IMPORT_OPERATIONAL` unchanged
+**What It Does:**
+
+The GeodataService fetches the latest sampling location data from the external AQI system and exports it as spatial data formats:
+
+1. **Fetch Extended Attributes**
+
+   - Queries AQI API for metadata attributes (closed dates, established dates, well tags)
+   - Stores in memory for enriching location data
+   - Used to track location lifecycle information
+
+2. **Download Previous Export (from S3)**
+
+   - Queries `FILE_INFO` table for most recent export
+   - Downloads that GeoPackage file from ObjectStore as baseline
+   - Compares timestamps to identify which locations changed since last run
+
+3. **Fetch Updated Locations from AQI API**
+
+   - Queries AQI system for locations modified since last export time
+   - Uses cursor-based pagination for large datasets (API returns 1000 records per request)
+   - Transforms location data to GeoJSON format
+   - Collects extended attributes for each location
+
+4. **Generate GeoPackage & Derivatives**
+
+   - Creates new GeoPackage file with updated locations
+   - Generates File Geodatabase (.gdb) format for ArcGIS compatibility
+   - Exports location data as CSV
+   - Creates location group hierarchies and related datasets
+   - Performs spatial intersections with administrative/political boundaries
+
+5. **Upload to S3 (ObjectStore)**
+
+   - Uploads all generated files to configured S3 bucket
+   - Bucket structure: `s3://BUCKET/FOLDER/[geopackage|gdb|csv]`
+   - Example: `s3://enmods_test/Data_Catalogue_TEST/sampling_locations_20250116_120515.gpkg`
+
+6. **Log Metadata & Clean Up**
+   - Records file name and creation timestamp in `FILE_INFO` table
+   - Deletes temporary files from `/tmp/geodata/` to free disk space
+   - Logs total processing duration
+
+**Configuration Environment Variables:**
+
+```env
+# Cron Schedule
+GEODATA_REFRESH_CRON="0 2 * * *"              # Daily at 2 AM
+
+# External AQI API
+BASE_URL_BC_API="https://bcenv-enmods-test.aqsamples.ca/api/"
+SAMPLING_LOCATIONS_ENDPOINT="v1/samplinglocations"
+EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
+
+# S3/ObjectStore Storage
+OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"
+OBJECTSTORE_BUCKET="enmods_test"              # Bucket name (test vs prod)
+OBJECTSTORE_FOLDER="Data_Catalogue_TEST"      # Folder within bucket
+```
+
+**Outputs:**
+
+- GeoPackage files in S3
+- File Geodatabase exports in S3
+- CSV location exports in S3
+- `FILE_INFO` database table entries
+- Application logs with timing/diagnostics
+
+**Typical Duration:** 15-30 minutes (depends on number of location updates)
 
 ---
 
-#### 2. **Refresh Materialized Views**
+#### Weekly Observation Data Sync Job
 
-**What happens:**
+**Cron Expression:** Controlled by `OBS_REFRESH_CRON` environment variable
 
-- After data loads into staging, the system executes REFRESH on all materialized views
-- Each view rebuilds from fresh staging data in seconds.  The benefit here is that we don't need to requery the database tables (which would take a long time) to populate the dropdown lists on the UI.  Instead, we just query the materialized views.  Moreover, the results are stored in Redux on the frontend, so the materialized views are only queried once (when users first access the application).
-- Examples of what refreshes:
-  - `mv_aqi_sampling_agency` → Gets all unique "Sampling_Agency" values
-  - `mv_aqi_medium` → Gets all unique media types
-  - `mv_aqi_project` → Gets distinct projects and names
-  - And 15 more for location types, methods, agencies, etc.
+**Example Schedules:**
 
-**Database operations:**
+- `0 1 * * 0` = Every Sunday at 1 AM
+- `0 8 * * 1` = Every Monday at 8 AM
+- `0 */6 * * *` = Every 6 hours
 
-```sql
-REFRESH MATERIALIZED VIEW CONCURRENTLY mv_aqi_sampling_agency;
-REFRESH MATERIALIZED VIEW CONCURRENTLY mv_aqi_project;
--- ... (18 views total)
-```
+**What It Does:**
 
-**User impact:**
+The observation sync pulls CSV files from S3, loads them into a staging table, refreshes dropdown data, and then atomically swaps the staging and operational tables to make the new data live.
 
-- Frontend dropdowns are immediately populated with latest options and stored in Redux to reduce database queries.
-- No old/removed values remain
-- Basic Search and Advanced Search filters stay current
+1. **Stream CSV from S3 to Staging Table**
 
-**SQL location:** [migrations/sql/V1.0.5\_\_aqi_materialized_vws.sql](../migrations/sql/V1.0.5__aqi_materialized_vws.sql)
+   - Application reads CSV files from S3 bucket
+   - Parses CSV content
+   - Transforms to match `AQI_CSV_IMPORT_STAGING` schema
+   - Bulk inserts rows via TypeORM repository
+   - Tracks import start time in `S3_SYNC_LOG` table
 
----
+   **Key Services Involved:**
 
-#### 3. **Log Success Metrics**
+   - Main cron handler that orchestrates import
+   - `ObservationsService.bulkUpsert()` - Database insertion
 
-**What happens:**
+   **Database State After Step 1:**
 
-- Throughout the import process, metrics are collected:
-  - **Row counts:** How many observations were loaded
-  - **Processing duration:** How long the entire cycle took
-  - **Status transitions:** IN_PROGRESS → SUCCESS or FAILED
-  - **Timestamps:** start_time, finish_time for monitoring
-  - **Source folder:** Which S3 folder was processed
+   - `AQI_CSV_IMPORT_STAGING` contains fresh data
+   - Original `AQI_CSV_IMPORT_OPERATIONAL` unchanged
 
-**Logged in `S3_SYNC_LOG` table:**
+2. **Refresh Materialized Views**
 
-```
-id  | process_name              | status    | start_time       | finish_time      | rows_affected
---- | ------------------------- | --------- | ---------------- | ---------------- | --------
-1   | public.AQI_AWS_S3_SYNC    | SUCCESS   | 2025-01-15 08:00 | 2025-01-15 08:15 | 45,234
-2   | public.AQI_AWS_S3_SYNC    | SUCCESS   | 2025-01-08 08:00 | 2025-01-08 08:14 | 44,891
-```
+   - After data loads into staging, the system executes REFRESH on all 18 materialized views
+   - Each view rebuilds from fresh staging data in seconds
 
-**API endpoint:** `GET /s3-sync-logs` - Retrieves sync history for monitoring
+   **Why this matters:**
 
----
+   The operational table contains 20+ million records. Computing unique values on-demand would require expensive DISTINCT queries across the entire dataset each time a user opens the app. Materialized views pre-compute these unique values during the weekly sync, allowing the frontend to fetch them instantly.
 
-#### 4. **Swap Staging to Operational**
+   **Examples of what refreshes:**
 
-**What happens:**
+   - `mv_aqi_sampling_agency` → Unique agencies collecting samples
+   - `mv_aqi_medium` → All media types (water, soil, etc.)
+   - `mv_aqi_project` → Distinct projects and project names
+   - And 15 more views for methods, locations, agencies, classifications, etc.
 
-- After verification of staging data quality, the atomic swap occurs
-- Ensures zero downtime during transition
-
-**The Swap Process:**
-
-```sql
--- Pre-execution state
-OPERATIONAL (indexed, live)     STAGING (new data)     TEMP (empty)
-├─ 44.8M rows                   ├─ 45.2M rows
-├─ All indexes built            ├─ All indexes built
-└─ Being queried                └─ Ready to go live
-
-           ↓ Atomic Swap (milliseconds)
-
--- Post-execution state
-OPERATIONAL (indexed, live)     STAGING (backup)       TEMP (old data)
-├─ 45.2M rows                   ├─ 44.8M rows
-├─ All indexes built            └─ Previous live data
-└─ Search queries run here
-
-```
-
-**SQL function:** `run_aqi_table_swap()` in [migrations/sql/V1.0.8\_\_staging_operational_swap.sql](../migrations/sql/V1.0.8__staging_operational_swap.sql)
-
-**Step-by-step atomicity:**
-
-1. **Verify staging readiness**
-
-   - Check row counts are reasonable
-   - Confirm all indexes rebuilt successfully
-   - No corruption or errors detected
-
-2. **Rename tables (atomic operation)**
+   **Database Operations:**
 
    ```sql
-   ALTER TABLE public.AQI_CSV_IMPORT_OPERATIONAL RENAME TO aqi_csv_import_tmp;
-   ALTER TABLE public.AQI_CSV_IMPORT_STAGING RENAME TO aqi_csv_import_operational;
-   ALTER TABLE public.aqi_csv_import_tmp RENAME TO aqi_csv_import_staging;
+   REFRESH MATERIALIZED VIEW CONCURRENTLY mv_aqi_sampling_agency;
+   REFRESH MATERIALIZED VIEW CONCURRENTLY mv_aqi_medium;
+   -- ... (18 views total, referenced in V1.0.5__aqi_materialized_vws.sql)
    ```
 
-   - This happens in ~1-2 milliseconds
-   - All indexes follow the table rename
-   - No data is moved, only metadata changed
-   - Search queries automatically hit fresh data
+   **Performance Result:**
 
-3. **Truncate old data from new staging**
+   - **Without materialized views:** Frontend would need to query 20M+ record table for each dropdown → seconds of latency
+   - **With materialized views:** Frontend fetches pre-computed unique values → milliseconds
+   - **Redux caching:** Values cached in Redux store on app startup → instant filter selections with zero network calls
+
+   **User Impact:**
+
+   - Frontend dropdowns populated with latest options (refreshed weekly)
+   - No stale/removed values remain in filters
+   - Basic Search and Advanced Search stay current
+   - Snappy dropdown performance thanks to Redux in-memory caching
+
+3. **Log Success Metrics to S3_SYNC_LOG**
+
+   - Throughout import, system collects:
+     - **Row counts:** How many observations loaded
+     - **Processing duration:** Total cycle time
+     - **Status transitions:** IN_PROGRESS → SUCCESS or FAILED
+     - **Timestamps:** start_time and finish_time for monitoring
+     - **Source folder:** Which S3 folder was processed
+
+   **Example S3_SYNC_LOG records:**
+
+   ```
+   id  | process_name              | status    | start_time       | finish_time      | rows_affected
+   --- | ------------------------- | --------- | ---------------- | ---------------- | --------
+   1   | public.AQI_AWS_S3_SYNC    | SUCCESS   | 2025-01-15 08:00 | 2025-01-15 08:15 | 45,234
+   2   | public.AQI_AWS_S3_SYNC    | SUCCESS   | 2025-01-08 08:00 | 2025-01-08 08:14 | 44,891
+   ```
+
+   **Monitoring API Endpoint:**
+
+   - `GET /s3-sync-logs` - Lists all sync attempts with status/timing
+
+4. **Swap Staging to Operational**
+
+   - After verification of staging data quality, atomic swap occurs
+   - Ensures zero downtime during transition
+
+   **The Swap Process:**
 
    ```sql
-   TRUNCATE TABLE public.aqi_csv_import_staging;
+   -- Pre-swap state
+   OPERATIONAL (indexed)        STAGING (new data)       TEMP (empty)
+   ├─ 44.8M rows                ├─ 45.2M rows
+   ├─ All indexes built         ├─ All indexes built
+   └─ Being queried             └─ Ready to go live
+
+              ↓ Atomic Swap (milliseconds)
+
+   -- Post-swap state
+   OPERATIONAL (indexed)        STAGING (backup)         TEMP (old data)
+   ├─ 45.2M rows                ├─ 44.8M rows
+   ├─ All indexes built         └─ Previous live data
+   └─ Search queries run here
    ```
 
-   - Reset staging to empty state
-   - Ready for next week's import
+   **SQL Function:** `run_aqi_table_swap()` in [migrations/sql/V1.0.8\_\_staging_operational_swap.sql](../migrations/sql/V1.0.8__staging_operational_swap.sql)
 
-4. **Log completion**
-   - Record swap status as SUCCESS
-   - Set finish_time in S3_SYNC_LOG
-   - Alert on any failures
+   **Step-by-step Atomicity:**
 
-**Why this design:**
+   - **Verify staging readiness**
 
-- **Atomicity:** Either swap fully succeeds or fully rolls back
+     - Check row counts are reasonable
+     - Confirm all indexes rebuilt successfully
+     - No corruption or errors detected
+
+   - **Rename tables (atomic operation)**
+
+     ```sql
+     ALTER TABLE public.AQI_CSV_IMPORT_OPERATIONAL RENAME TO aqi_csv_import_tmp;
+     ALTER TABLE public.AQI_CSV_IMPORT_STAGING RENAME TO aqi_csv_import_operational;
+     ALTER TABLE public.aqi_csv_import_tmp RENAME TO aqi_csv_import_staging;
+     ```
+
+     - Happens in ~1-2 milliseconds
+     - All indexes follow the table rename
+     - No data moved, only metadata changed
+     - Search queries automatically hit fresh data
+
+   - **Truncate old data from new staging**
+
+     ```sql
+     TRUNCATE TABLE public.aqi_csv_import_staging;
+     ```
+
+     - Reset staging to empty state
+     - Ready for next week's import
+
+   - **Log completion**
+     - Record swap status as SUCCESS
+     - Set finish_time in S3_SYNC_LOG
+     - Alert on any failures
+
+**Why This Design:**
+
+- **Atomicity:** Either swap fully succeeds or rolls back completely
 - **Zero downtime:** Readers never locked; queries seamlessly transition
 - **No data duplication:** Single set of data in one table at a time
 - **Fast recovery:** Previous data remains in backup until overwritten
 
----
+**Configuration Environment Variables:**
+
+```env
+# Cron Schedule
+OBS_REFRESH_CRON="0 1 * * 0"                # Weekly Sunday 1 AM
+# (or use GEODATA_REFRESH_CRON if they're the same schedule)
+
+# S3/ObjectStore CSV Source
+OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"
+OBJECTSTORE_BUCKET="enmods_test"            # CSV files location
+OBJECTSTORE_FOLDER="Data_Catalogue_TEST"    # Folder path
+```
+
+**Outputs:**
+
+- Populated `AQI_CSV_IMPORT_OPERATIONAL` table (live search data)
+- Refreshed materialized views (dropdown options)
+- `S3_SYNC_LOG` entries (audit trail)
+- Application logs with timing
+
+**Typical Duration:** 5-20 minutes (depends on CSV file size and row count)
 
 ### User Experience Flow
 
 1. **User opens Frontend** → React app loads, displays search page
-2. **User selects from dropdowns** → Values come from materialized views (updated weekly)
-3. **User clicks Search** → Frontend sends query to `/search` endpoint
-4. **Backend queries** → SearchService hits `AQI_CSV_IMPORT_OPERATIONAL` table
-5. **Results stream to CSV** → Browser downloads file with matching observations
-6. **File contains data** → From last week's successful swap + refresh cycle
+2. **Redux initializes dropdown data** → On first load, fetch all dropdown options once from materialized views
+3. **Dropdown state cached in Redux store** → All subsequent filter selections use in-memory Redux state (no API calls)
+4. **User selects from dropdowns** → Values retrieved from Redux store instantly
+5. **User clicks Search** → Frontend sends query to `/search` endpoint with selected filters
+6. **Backend queries** → SearchService hits `AQI_CSV_IMPORT_OPERATIONAL` table
+7. **Results stream to CSV** → Browser downloads file with matching observations
+8. **File contains data** → From last week's successful swap + refresh cycle
+
+**Redux Dropdown Strategy:**
+
+Dropdown values are cached in Redux state to provide optimal performance:
+
+- **Single query per session:** Dropdown data is fetched from materialized views once when the app loads
+- **In-memory caching:** Redux store holds all dropdown options (agencies, media types, methods, etc.)
+- **Instant UI updates:** Filter selections are snappy with no network latency
+- **Weekly updates:** New dropdown options appear after the weekly materialized view refresh
+- **Minimal API calls:** Reduces database load by eliminating repeated dropdown queries
 
 ---
 
 ## Environment Configuration
 
-All behavior is parameterized through `.env` file variables locally (and in secrets in OpenShift). This allows different configurations per deployment environment (dev, test, prod).
+All behavior is parameterized through `.env` file variables. This allows different configurations per deployment environment (dev, test, prod).
 
 ### Database Configuration
 
@@ -393,11 +611,6 @@ POSTGRES_PASSWORD="enmodswr_password"           # DB password
 POSTGRES_USER="enmodswr_user"                  # DB user
 POSTGRES_DATABASE="enmodswr"                   # Database name
 POSTGRES_HOST="localhost"                      # Host (localhost in dev, service name in k8s)
-# POSTGRES_PORT="5432"                         # (optional) Default is 5432
-
-# TypeORM/Prisma
-PRISMA_LOGGING=                                # Empty = off, "query" = log SQL
-DATABASE_URL=                                  # (optional) Full connection string if needed
 ```
 
 **When to use:**
@@ -408,83 +621,22 @@ DATABASE_URL=                                  # (optional) Full connection stri
 
 ---
 
-### Authentication & Security
-
-```env
-# Keycloak / IDIR Integration
-KEYCLOCK_CLIENT_ID="enmods-5391"                # Application client ID in Keycloak
-JWKS_URI="https://dev.loginproxy.gov.bc.ca/..." # Public key endpoint for JWT validation
-JWT_ISSUER="https://dev.loginproxy.gov.bc.ca/..." # Token issuer URL (must match token)
-
-# JWT validation: Backend decrypts/validates tokens using JWKS_URI
-# Token issuer must match JWT_ISSUER or validation fails
-# Different URLs for each environment (dev.loginproxy vs prod)
-
-users_api_client_id="service-account-team-1886-5422"     # Service account client ID
-users_api_client_secret=""  # Service account secret
-users_api_token_url="https://loginproxy.gov.bc.ca/..."   # Where to request tokens
-users_api_base_url="https://api.loginproxy.gov.bc.ca/..."  # User API endpoint
-css_environment="dev"                          # CSS (Credential Service Set) environment
-integration_id=5391                            # Team/app integration identifier
-```
-
-**What this does:**
-
-- Backend validates JWT tokens from Keycloak when users log in
-- Service-to-service authentication: Backend uses service account to call User API
-- Different endpoints per environment (dev, test, prod)
-
----
-
 ### Data Source Configuration
 
 ```env
 # AQI System API
 BASE_URL_BC_API="https://bcenv-enmods-test.aqsamples.ca/api/"  # External AQI API base
-OBSERVATIONS_URL="v2/observations"                             # Observations endpoint
-OBSERVATIONS_EXPORT_URL="v2/services/export/observations"      # Export endpoint
-
-API_KEY=     # API key for AQI system
-AUTH_TOKEN=  # User auth token (test)
-
+API_KEY="API_KEY_VALUE"                      # API key for AQI system (secret!)
+AUTH_TOKEN="AUTH_TOKEN_VALUE"                # User auth token (secret!)
+# Different keys for test vs production environments
 ```
 
 **What this does:**
 
 - Defines which external AQI system to pull from
-- Different API keys per environment
-- Used by `GeodataService` to fetch field visit and observation data
-
----
-
-### Dropdown / Lookup Data Sources
-
-These APIs populate the frontend dropdown menus. They are called during `GeodataService` processing:
-
-```env
-# Basic Search Dropdowns
-LOCATION_TYPE_CODE_TABLE_API="v1/samplinglocationtypes"
-LOCATION_NAME_CODE_TABLE_API="v1/samplinglocations"
-PERMIT_NUMBER_CODE_TABLE_API="v1/samplinglocationgroups"
-MEDIA_CODE_TABLE_API="v1/mediums"
-OBSERVED_PROPERTIES_GROUP_CODE_TABLE_API="v1/analyticalgroups"
-
-# Advanced Search Dropdowns
-ANALYTICAL_METHOD_CODE_TABLE_API="v1/analysismethods"
-ANALYZING_AGENCY_CODE_TABLE_API="v1/laboratories"
-OBSERVED_PROPERTIES_CODE_TABLE_API="v1/observedproperties"
-WORKED_ORDER_NO_CODE_TABLE_API="v1/specimens"
-SAMPLING_AGENCY_CODE_TABLE_API="v1/fieldvisits"
-COLLECTION_METHOD_CODE_TABLE_API="v1/collectionmethods"
-QC_SAMPLE_TYPE_CODE_TABLE_API="v1/activities/"
-DATA_CLASSIFICATION_CODE_TABLE_API="v2/observations"
-SAMPLE_DEPTH_CODE_TABLE_API="v1/activities/"
-UNITS_CODE_TABLE_API="v1/units"
-SPECIMEN_ID_CODE_TABLE_API="v1/specimens"
-PROJECTS_CODE_TABLE_API="v1/projects"
-```
-
-**Usage:** These are appended to `BASE_URL_BC_API` to create full URLs. Data from these endpoints is used to build the materialized views that populate the frontend dropdowns.
+- Different API keys per environment (test vs prod)
+- Used by `GeodataService` to fetch sampling locations and extended attributes
+- **Note:** `API_KEY` and `AUTH_TOKEN` are sensitive—store in secure environment variables only
 
 ---
 
@@ -493,8 +645,8 @@ PROJECTS_CODE_TABLE_API="v1/projects"
 ```env
 # AWS S3 (ObjectStore) Credentials & Paths
 OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"  # S3 endpoint
-OBJECTSTORE_ACCESS_KEY="nr-enmods-test"              # S3 access key
-OBJECTSTORE_SECRET_KEY= # S3 secret key
+OBJECTSTORE_ACCESS_KEY="ACCESS_KEY"                  # S3 access key (secret!)
+OBJECTSTORE_SECRET_KEY="SECRET_KEY"                  # S3 secret key (secret!)
 OBJECTSTORE_BUCKET="enmods_test"                     # Bucket name (enmods_test, enmods_prod, etc.)
 OBJECTSTORE_FOLDER="Data_Catalogue_TEST"             # Folder path within bucket
 
@@ -509,6 +661,7 @@ EXTENDED_ATTRIBUTES_ENDPOINT="v1/extendedattributes"
 - Specifies which S3 bucket and folder to read CSV files from
 - Different credentials per environment (test vs prod)
 - Folder structure: `s3://enmods_test/Data_Catalogue_TEST/` (test) or `s3://enmods_prod/Data_Catalogue_PROD/` (prod)
+- **Note:** `OBJECTSTORE_ACCESS_KEY` and `OBJECTSTORE_SECRET_KEY` are sensitive—store in secure environment variables only
 
 ---
 
@@ -548,37 +701,41 @@ GEODATA_REFRESH_CRON="0 1 * * 0"       # Refresh geo/location data every Sunday 
 
 ## Search & Download
 
-### Search Architecture
+### Search Architecture (with Materialized View & Redux Caching)
 
-The search system provides two interfaces:
+The search system provides two interfaces. All dropdown options are populated from materialized views on app startup and cached in Redux for instant interactions.
 
 #### 1. **Basic Search**
 
-Filter by commonly used fields:
+Filter by commonly used fields (values from materialized views):
 
 - Location Name
-- Location Type
+- Location Type (from `mv_aqi_location_type`)
 - Permit Number
-- Media Type (water, soil, etc.)
-- Observed Property (analytical property)
+- Media Type (from `mv_aqi_medium`) - water, soil, etc.
+- Observed Property (from `mv_aqi_observed_property_*`)
 
 #### 2. **Advanced Search**
 
-Additional filtering:
+Additional filtering (values from materialized views):
 
-- Analytical Method
-- Analyzing Agency (lab)
+- Analytical Method (from `mv_aqi_analysis_method`)
+- Analyzing Agency (lab) (from `mv_aqi_analyzing_agency`)
 - Observed Property ID
 - Work Order Number
-- Sampling Agency
-- Collection Method
-- QC Sample Type
-- Data Classification
-- Sample Depth
-- Units
+- Sampling Agency (from `mv_aqi_sampling_agency`)
+- Collection Method (from `mv_aqi_collection_method`)
+- QC Sample Type (from `mv_aqi_qc_type`)
+- Data Classification (from `mv_aqi_data_classification`)
+- Sample Depth (from `mv_aqi_sample_depth`)
+- Units (from `mv_aqi_units`)
 - Specimen ID
-- Projects
+- Projects (from `mv_aqi_project`)
 - Date Range
+
+**Dropdown Loading:**
+
+Dropdown values are fetched once when the app loads and cached in Redux state. This single API call replaces what would otherwise be hundreds of individual dropdown API calls throughout the user's session.
 
 ### Query Execution
 
@@ -614,6 +771,38 @@ While streaming results to CSV, the system collects:
 - **maxObservationDate:** Latest date in results
 
 These are returned in HTTP response headers for audit/monitoring.
+
+### Dropdown Data Flow & Redux Caching
+
+**Architecture:**
+
+```
+PostgreSQL                Frontend (React/Redux)
+───────────────────────  ──────────────────────
+20M+ obs records         1. App loads
+                         2. Fetch dropdown data
+18 Materialized   ────→  3. Redux store initialized
+Views w/ unique          4. Dropdown options cached
+values                   5. User selects filters
+                         6. Redux provides values
+                         (No API calls for filter selections)
+```
+
+**Data Flow:**
+
+1. **Weekly:** Materialized views refresh during data sync job
+2. **Weekly:** All unique values pre-computed and stored in views
+3. **App startup:** Frontend queries materialized views API endpoint once
+4. **Redux:** All dropdown options stored in Redux state machine
+5. **User interaction:** Filter selections read from Redux store (instant, no network calls)
+6. **Weekly:** New/updated dropdown options appear after next materialized view refresh
+
+**Why Redux?**
+
+- **Performance:** No network call for every dropdown interaction
+- **UX:** Instant filter selections
+- **Scalability:** Eliminates 100+ potential API calls per user session
+- **Reliability:** Works offline after initial load
 
 ### Performance Optimization
 
