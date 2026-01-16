@@ -249,7 +249,7 @@ The system runs an automated data ingestion pipeline on a weekly schedule (confi
 **What happens:**
 
 - After data loads into staging, the system executes REFRESH on all materialized views
-- Each view rebuilds from fresh staging data in seconds
+- Each view rebuilds from fresh staging data in seconds.  The benefit here is that we don't need to requery the database tables (which would take a long time) to populate the dropdown lists on the UI.  Instead, we just query the materialized views.  Moreover, the results are stored in Redux on the frontend, so the materialized views are only queried once (when users first access the application).
 - Examples of what refreshes:
   - `mv_aqi_sampling_agency` → Gets all unique "Sampling_Agency" values
   - `mv_aqi_medium` → Gets all unique media types
@@ -266,7 +266,7 @@ REFRESH MATERIALIZED VIEW CONCURRENTLY mv_aqi_project;
 
 **User impact:**
 
-- Frontend dropdowns are immediately populated with latest options
+- Frontend dropdowns are immediately populated with latest options and stored in Redux to reduce database queries.
 - No old/removed values remain
 - Basic Search and Advanced Search filters stay current
 
@@ -383,7 +383,7 @@ OPERATIONAL (indexed, live)     STAGING (backup)       TEMP (old data)
 
 ## Environment Configuration
 
-All behavior is parameterized through `.env` file variables. This allows different configurations per deployment environment (dev, test, prod).
+All behavior is parameterized through `.env` file variables locally (and in secrets in OpenShift). This allows different configurations per deployment environment (dev, test, prod).
 
 ### Database Configuration
 
@@ -444,9 +444,9 @@ BASE_URL_BC_API="https://bcenv-enmods-test.aqsamples.ca/api/"  # External AQI AP
 OBSERVATIONS_URL="v2/observations"                             # Observations endpoint
 OBSERVATIONS_EXPORT_URL="v2/services/export/observations"      # Export endpoint
 
-API_KEY="4f99f7e5290e456f9bcebc4c9cfd929d"     # API key for AQI system
-AUTH_TOKEN="04bd5f5f6cf24fddb740c32df43458e1"  # User auth token (test)
-# AUTH_TOKEN="c998302d6afc4ea096866e8b6e698e50" # User auth token (prod, commented)
+API_KEY=     # API key for AQI system
+AUTH_TOKEN=  # User auth token (test)
+
 ```
 
 **What this does:**
@@ -494,7 +494,7 @@ PROJECTS_CODE_TABLE_API="v1/projects"
 # AWS S3 (ObjectStore) Credentials & Paths
 OBJECTSTORE_URL="https://nrs.objectstore.gov.bc.ca"  # S3 endpoint
 OBJECTSTORE_ACCESS_KEY="nr-enmods-test"              # S3 access key
-OBJECTSTORE_SECRET_KEY="ZMCk/UW9L8CJ1W9Yg7fI+/BD..." # S3 secret key
+OBJECTSTORE_SECRET_KEY= # S3 secret key
 OBJECTSTORE_BUCKET="enmods_test"                     # Bucket name (enmods_test, enmods_prod, etc.)
 OBJECTSTORE_FOLDER="Data_Catalogue_TEST"             # Folder path within bucket
 
