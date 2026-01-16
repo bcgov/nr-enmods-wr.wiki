@@ -32,34 +32,34 @@ The system follows a modern microservices-inspired architecture with clear separ
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    Frontend (React/TypeScript)               │
+│                    Frontend (React/TypeScript)              │
 │  - Basic Search (Location, Permit, Media, Observation Type) │
 │  - Advanced Search (Method, Agency, Classification, etc.)   │
-│  - CSV Download Results                                      │
+│  - CSV Download Results                                     │
 └──────────────────────────┬──────────────────────────────────┘
                            │ HTTP/REST
 ┌──────────────────────────▼──────────────────────────────────┐
-│          Backend API (NestJS)                                │
+│          Backend API (NestJS)                               │
 │  ┌────────────────┬─────────────┬──────────────────┐        │
-│  │  Search Svc    │  Geodata    │  S3 Sync Log    │        │
-│  │  (Query)       │  (Location) │  (Metrics)      │        │
+│  │  Search Svc    │  Geodata    │  S3 Sync Log     │        │
+│  │  (Query)       │  (Location) │  (Metrics)       │        │
 │  └────────────────┴─────────────┴──────────────────┘        │
 └──────────────────────────┬──────────────────────────────────┘
                            │ TypeORM
 ┌──────────────────────────▼──────────────────────────────────┐
-│      PostgreSQL Database                                     │
+│      PostgreSQL Database                                    │
 │  ┌───────────────────────────────────────────────────────┐  │
-│  │ AQI_CSV_IMPORT_OPERATIONAL  (Live Search Data)       │  │
-│  │ AQI_CSV_IMPORT_STAGING      (Staging/Import Buffer)  │  │
-│  │ Materialized Views          (Dropdown Lists)         │  │
-│  │ FileInfo, S3SyncLog, etc.   (Metadata)              │  │
+│  │ AQI_CSV_IMPORT_OPERATIONAL  (Live Search Data)        │  │
+│  │ AQI_CSV_IMPORT_STAGING      (Staging/Import Buffer)   │  │
+│  │ Materialized Views          (Dropdown Lists)          │  │
+│  │ FileInfo, S3SyncLog, etc.   (Metadata)                │  │
 │  └───────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
          │
          ▼
 ┌─────────────────────────────────────────────────────────────┐
-│        AWS S3 (ObjectStore)                                  │
-│  - CSV data files from AQI system                            │
+│        AWS S3 (ObjectStore)                                 │
+│  - CSV data files from AQI system                           │
 │  - GeoPackage, GIS data, Field Visit data                   │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -187,23 +187,23 @@ The system runs an automated data ingestion pipeline on a weekly schedule (confi
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│           WEEKLY SCHEDULED WORKFLOW                               │
-│                                                                   │
+│           WEEKLY SCHEDULED WORKFLOW                              │
+│                                                                  │
 │  1. FETCH & LOAD                (S3 → PostgreSQL Staging)        │
 │     └─ Pull CSV files from S3 bucket                             │
 │     └─ Stream into AQI_CSV_IMPORT_STAGING table                  │
 │     └─ Log start time in S3_SYNC_LOG                             │
-│                                                                   │
+│                                                                  │
 │  2. REFRESH MATERIALIZED VIEWS  (Generate Dropdown Data)         │
 │     └─ Execute REFRESH on all 18 materialized views              │
 │     └─ Updates occur in ~seconds (based on staging data)         │
 │     └─ Ensures UI dropdowns show latest values                   │
-│                                                                   │
+│                                                                  │
 │  3. LOG SUCCESS METRICS        (Update S3_SYNC_LOG)              │
 │     └─ Record row counts, timestamps, processing duration        │
 │     └─ Calculate statistics (unique locations, date ranges, etc.)│
 │     └─ Store in S3_SYNC_LOG for monitoring                       │
-│                                                                   │
+│                                                                  │
 │  4. SWAP TABLES                (Staging → Operational)           │
 │     └─ Execute SQL function: run_aqi_table_swap()                │
 │     └─ Pre-build all indexes on STAGING table                    │
@@ -213,7 +213,7 @@ The system runs an automated data ingestion pipeline on a weekly schedule (confi
 │        - TMP → STAGING (reset for next week)                     │
 │     └─ Search service now queries fresh data                     │
 │     └─ Log completion time and swap status                       │
-│                                                                   │
+│                                                                  │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
