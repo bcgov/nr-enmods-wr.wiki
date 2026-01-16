@@ -865,6 +865,7 @@ values                   5. User selects filters
 
 - OpenShift pod with Postgres service
 - Helm values in `charts/app/values-test.yaml`
+- OpenShift Secret: `nr-enmods-wr-test-backend` (contains all environment variables)
 - Scheduled workflows via GitHub Actions
 - S3 bucket: `enmods_test`
 
@@ -872,24 +873,11 @@ values                   5. User selects filters
 
 - OpenShift pod with Postgres service
 - Helm values in `charts/app/values-prod.yaml`
+- OpenShift Secret: `nr-enmods-wr-prod-backend` (contains all environment variables)
 - Scheduled workflows via GitHub Actions (with approval gate)
 - S3 bucket: `enmods_prod`
 - Database backups enabled
 - Rolling deployments (zero downtime)
-
----
-
-## Summary
-
-The Environmental Monitoring Data - WR system automates the complex process of ingesting environmental observations from external systems, maintaining a curated dataset in PostgreSQL, and exposing it through a user-friendly search interface. Key features:
-
-✅ **Automated Weekly ETL** - Zero manual intervention  
-✅ **Atomic Table Swaps** - Zero-downtime updates  
-✅ **Materialized Views** - Fast, fresh dropdown data  
-✅ **Comprehensive Search** - 12+ filter dimensions  
-✅ **CSV Export** - Download results up to 100K rows  
-✅ **Audit Logging** - Track all imports and syncs  
-✅ **Multi-Environment** - Dev/Test/Prod configuration via `.env`  
-✅ **Container Native** - Docker, Kubernetes ready
+  ✅ **Container Native** - Docker, Kubernetes ready
 
 For questions or to contribute, see [CONTRIBUTING.md](../CONTRIBUTING.md).
