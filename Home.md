@@ -421,7 +421,7 @@ JWT_ISSUER="https://dev.loginproxy.gov.bc.ca/..." # Token issuer URL (must match
 # Different URLs for each environment (dev.loginproxy vs prod)
 
 users_api_client_id="service-account-team-1886-5422"     # Service account client ID
-users_api_client_secret="H0KJJWJggXmxhn2PmotB0Wju1V..."  # Service account secret
+users_api_client_secret=""  # Service account secret
 users_api_token_url="https://loginproxy.gov.bc.ca/..."   # Where to request tokens
 users_api_base_url="https://api.loginproxy.gov.bc.ca/..."  # User API endpoint
 css_environment="dev"                          # CSS (Credential Service Set) environment
