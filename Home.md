@@ -206,44 +206,44 @@ Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│        DAILY SPATIAL EXPORT WORKFLOW (GeodataService)             │
+│        DAILY SPATIAL EXPORT WORKFLOW (GeodataService)            │
 │        Runs on: GEODATA_REFRESH_CRON schedule                    │
-│                                                                   │
+│                                                                  │
 │  1. FETCH EXTENDED ATTRIBUTES                                    │
 │     └─ Query AQI API for field metadata                          │
-│     └─ Get Closed Date, Established Date, Well Tag IDs          │
-│                                                                   │
+│     └─ Get Closed Date, Established Date, Well Tag IDs           │
+│                                                                  │
 │  2. FETCH PREVIOUS GEOPACKAGE                                    │
 │     └─ Load last successfully exported GeoPackage from S3        │
 │     └─ Track timestamp of last export                            │
-│                                                                   │
+│                                                                  │
 │  3. FETCH UPDATED SAMPLING LOCATIONS                             │
 │     └─ Query AQI API for locations modified since last export    │
 │     └─ Paginate through results (cursor-based)                   │
 │     └─ Transform to GeoJSON format                               │
-│                                                                   │
+│                                                                  │
 │  4. GENERATE NEW GEOPACKAGE                                      │
 │     └─ Create GeoPackage file with sampling locations            │
 │     └─ Include extended attributes (closed date, etc.)           │
 │     └─ Generate File Geodatabase (GDB) format                    │
 │     └─ Generate CSV export of locations                          │
-│                                                                   │
+│                                                                  │
 │  5. PERFORM SPATIAL ANALYSIS                                     │
 │     └─ Intersect new locations with existing boundaries          │
 │     └─ Generate derivative GeoPackage files                      │
 │     └─ Create location group hierarchies                         │
-│                                                                   │
+│                                                                  │
 │  6. UPLOAD TO NRS OBJECTSTORE                                    │
 │     └─ Upload GeoPackage files to NRS ObjectStore                │
 │     └─ Upload Geodatabase exports to NRS ObjectStore             │
 │     └─ Upload CSV files to NRS ObjectStore                       │
 │     └─ Store in: objectstore://bucket/folder/                    │
-│                                                                   │
+│                                                                  │
 │  7. LOG FILE METADATA                                            │
 │     └─ Save file_name and date_created to FILE_INFO table        │
 │     └─ Track all exported files for next cycle                   │
 │     └─ Clean up temporary files from /tmp/geodata/               │
-│                                                                   │
+│                                                                  │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -272,25 +272,25 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│         WEEKLY OBSERVATION SYNC WORKFLOW                          │
+│         WEEKLY OBSERVATION SYNC WORKFLOW                         │
 │         CSV Files → Staging → Operational Table                  │
 │         Runs on: OBS_REFRESH_CRON schedule                       │
-│                                                                   │
-│  1. FETCH & LOAD                (AQI S3 → PostgreSQL Staging)        │
+│                                                                  │
+│  1. FETCH & LOAD                (AQI S3 → PostgreSQL Staging)    │
 │     └─ Pull CSV files from AQI's S3 bucket                       │
 │     └─ Stream into AQI_CSV_IMPORT_STAGING table                  │
 │     └─ Log start time in S3_SYNC_LOG                             │
-│                                                                   │
+│                                                                  │
 │  2. REFRESH MATERIALIZED VIEWS  (Generate Dropdown Data)         │
 │     └─ Execute REFRESH on all 18 materialized views              │
 │     └─ Updates occur in ~seconds (based on staging data)         │
 │     └─ Ensures UI dropdowns show latest values                   │
-│                                                                   │
+│                                                                  │
 │  3. LOG SUCCESS METRICS        (Update S3_SYNC_LOG)              │
 │     └─ Record row counts, timestamps, processing duration        │
 │     └─ Calculate statistics (unique locations, date ranges, etc.)│
 │     └─ Store in S3_SYNC_LOG for monitoring                       │
-│                                                                   │
+│                                                                  │
 │  4. SWAP TABLES                (Staging → Operational)           │
 │     └─ Execute SQL function: run_aqi_table_swap()                │
 │     └─ Pre-build all indexes on STAGING table                    │
@@ -300,7 +300,7 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 │        - TMP → STAGING (reset for next week)                     │
 │     └─ Search service now queries fresh data                     │
 │     └─ Log completion time and swap status                       │
-│                                                                   │
+│                                                                  │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
