@@ -278,7 +278,8 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 │                                                                  │
 │  1. FETCH & LOAD                (AQI S3 → PostgreSQL Staging)    │
 │     └─ Pull CSV files from AQI's S3 bucket                       │
-│     └─ Stream into AQI_CSV_IMPORT_STAGING table                  │
+│     └─ Stream into AQI_CSV_IMPORT_STAGING table if               |
+|        files changed since last import                           │
 │     └─ Log start time in S3_SYNC_LOG                             │
 │                                                                  │
 │  2. REFRESH MATERIALIZED VIEWS  (Generate Dropdown Data)         │
