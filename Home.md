@@ -836,13 +836,66 @@ values                   5. User selects filters
 
 ## Consuming APIs
 All the APIs that have been implemented for WR can be found at: {insert the swagger link here after migration}. This page will list all the APIs and give some usage examples. Below you will find more detailed description about the following APIs as they are the most important ones:
-1. Search
-2. Download
+1. Search and Download
 3. Spatial Reporting
 
-### Search
+### Search and Download
+The Search API allows clients to query the backend for specific data records based on various filters and criteria. It is typically used to retrieve environmental monitoring data, observations, or other domain-specific records stored in the system. The API supports query parameters for filtering, sorting, and pagination.
+
+The general format for this search API is `${WR-URL}/api/v1/search/downloadReport`
+
+In order to use this API, a user can either use Postman to consume it or they can use the cURL command. The cURL command is as follows:
+`curl --location ${WR-URL}/api/v1/search/downloadReport`.
+
+If you copy-paste the command from above then you will be given an error saying "Please provide at least one search criteria." If you are wondering how to add search criteria to the API then follow the instructions below.
+
+#### Available search criteria:
+1. locationTypeCustomId
+2. locationName -- note that the parameter name is locationName but you MUST use the value of location ID, i.e., for the location name use location id
+3. permitNumber
+4. fromDate -- the format should be YYYY-MM-DDT08:00:00.000Z
+5. toDate -- the format should be YYYY-MM-DDT08:00:00.000Z 
+6. media
+7. projects
+8. observedProperty
+9. workOrderNoText
+10. samplingAgency
+11. analyzingAgency
+12. analyticalMethod -- note that the parameter name is analyticalMethod but you MUST use the value of analytical method ID, i.e., for the analytical method name use analytical method id
+13. collectionMethod
+14. qcSampleType
+15. dataClassification
+16. sampleDepth
+17. labBatchId
+18. specimenId
+
+#### Using a single search criteria
+Here is an example of how to add a search criteria to your cURL statement
+
+General format: `curl --location ${WR-URL}/api/v1/search/downloadReport?criteriaName={valueAsText}`
+
+Real-world examples: 
+
+##### Location Name
+`curl --location ${WR-URL}/api/v1/search/downloadReport?locationName=E273189`
+
+##### Analytical Method
+`curl --location ${WR-URL}/api/v1/search/downloadReport?analyticalMethod=X138`
+
+#### Using more than one search criteria
+
+##### Location Name and Analytical Method
+
+`curl --location ${WR-URL}/api/v1/search/downloadReport?locationName=E273189&analyticalMethod=X138`
+
+
+#### Downloading the file
+If you were to use the commands from above, then the result set would just be printed in the terminal session or wherever you made the cURL command from. In order to download the file all you have to do is append a ` > {fileName}.csv` to the command. So, the command will now look like
+
+`curl --location ${WR-URL}/api/v1/search/downloadReport?locationName=E273189&analyticalMethod=X138 > ${fileName}.csv`
 
 ## Monitoring & Troubleshooting
+
 
 ### Health Check Endpoints
 
