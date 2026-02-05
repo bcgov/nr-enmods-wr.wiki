@@ -846,6 +846,15 @@ values                   5. User selects filters
 
 - `GET /s3-sync-logs` - Lists all sync attempts with status/timing
 
+
+### Consuming APIs
+All the APIs that have been implemented for WR can be found at: {insert the swagger link here after migration}. This page will list all the APIs and give some usage examples. Below you will find more detailed description about the following APIs as they are the most important ones:
+1. Search
+2. Download
+3. Spatial Reporting
+
+####
+
 ### Logs
 
 - Application logs in stdout (captured by container runtime)
