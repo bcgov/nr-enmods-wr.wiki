@@ -896,6 +896,13 @@ If you were to use the commands from above, then the result set would just be pr
 
 `curl --location ${WR-URL}/api/v1/search/downloadReport?locationName=E273189&analyticalMethod=X138 > ${fileName}.csv`
 
+### Using a URL to download the exports
+There is another way to download reports, this method is as easy as pasting a link in your browser and it will download a file. It allows the user to make multiple selections of the same parameter (see example below). If you wish to add more parameters then you can follow the same pattern described above. Essentially, simply using the URL will respond with the contents of the CSV instead of having to click the link to download the file.
+
+e.g. clicking this should result in the file downloading https://nr-enmods-wr-test-frontend.apps.silver.devops.gov.bc.ca/api/v1/search/downloadReport?analyticalMethod=0550,0105,X316,0200
+
+Note that with this method of downloading a file, we're keeping an HTTP connection active and waiting for the file to be created, so there is a limit as to how long we can keep the connection open. If it's open for too long, the response "Request timeout - export took too long" is returned. The max wait time is 5 minutes.
+
 ## Monitoring & Troubleshooting
 
 
