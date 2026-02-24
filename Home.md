@@ -18,6 +18,12 @@ You can check the utilization of the PVC in OpenShift here: https://console.apps
 
 Requests to increase resource limits are here: https://developer.gov.bc.ca/docs/default/component/platform-developer-docs/docs/automation-and-resiliency/request-quota-adjustment-for-openshift-project-set/
 
+SysDig is setup to sendout notifications here: URL: https://app.sysdigcloud.com/
+* Select "OpenID"
+* You'll be prompted for the Company Name. Use BcDevOps
+* Enter your IDIR username/password when prompted
+
+
 
 ## Project Summary
 
