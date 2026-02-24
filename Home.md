@@ -12,7 +12,7 @@
 ---
 
 ## Storage Limits
-The weekly csv datasync stores a significant amount of data to the PVC in openshift.  We're currently capped at 40GB (a request has been made to increase thise to 60GB).
+The weekly csv datasync stores a significant amount of data to the PVC in OpenShift.  We're currently capped at 40GB (a request has been made to increase thise to 60GB).
 
 You can check the utilization of the PVC in OpenShift here: https://console.apps.silver.devops.gov.bc.ca/k8s/ns/d23a53-prod/resourcequotas/storage-quota
 
