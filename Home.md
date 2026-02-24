@@ -18,13 +18,6 @@ You can check the utilization of the PVC in OpenShift here: https://console.apps
 
 Requests to increase resource limits are here: https://developer.gov.bc.ca/docs/default/component/platform-developer-docs/docs/automation-and-resiliency/request-quota-adjustment-for-openshift-project-set/
 
-SysDig is setup to sendout notifications here: URL: https://app.sysdigcloud.com/
-* Select "OpenID"
-* You'll be prompted for the Company Name. Use BcDevOps
-* Enter your IDIR username/password when prompted
-
-
-
 ## Project Summary
 
 The Environmental Monitoring Data - WR (nr-enmods-wr) project is a full-stack application that manages environmental sampling observations and provides a searchable interface for retrieving water quality data. The system automates the ingestion of CSV observation data from AQI's S3 bucket, processes it through staging and operational tables, and exposes search capabilities through a React frontend backed by a NestJS API. It also exports spatial location data from AQI's APIs to NRS ObjectStore in multiple GIS formats.
