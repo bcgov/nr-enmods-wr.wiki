@@ -603,6 +603,8 @@ Dropdown values are cached in Redux state to provide optimal performance:
 - **Weekly updates:** New dropdown options appear after the weekly materialized view refresh
 - **Minimal API calls:** Reduces database load by eliminating repeated dropdown queries
 
+
+The way that WR reads dates and time from the AQS bulk data exports to account for any valid UTC offset. AQS allows for offsets from -23:59 to +23:59 as such WR must be the same.
 ---
 
 ## Environment Configuration
