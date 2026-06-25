@@ -604,9 +604,11 @@ Dropdown values are cached in Redux state to provide optimal performance:
 - **Minimal API calls:** Reduces database load by eliminating repeated dropdown queries
 
 
-The way that WR reads dates and time from the AQS bulk data exports to account for any valid UTC offset. AQS allows for offsets from -23:59 to +23:59 as such WR must be the same.
 ---
 
+The way that WR reads dates and time from AQS bulk data export accounts for any valid UTC offset. AQS allows for offset from -23:59 to +23:59 as such WR must be the same.
+
+---
 ## Environment Configuration
 
 All behavior is parameterized through `.env` file variables. This allows different configurations per deployment environment (dev, test, prod).
