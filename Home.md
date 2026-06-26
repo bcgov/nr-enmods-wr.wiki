@@ -605,8 +605,27 @@ Dropdown values are cached in Redux state to provide optimal performance:
 
 
 ---
+During data sync, some timestamp fields contained values that were not in a valid IOS 8601 timestamp format. As a result, the system sttempted to interpret part of the timestamp(for example, -16:05) as a timezone offset. Since -16.05 is not a valid timezone, the sync job failed when attempting to insert the data into a TIMESTAMPZ column.
+The following timestamp fields required validation ans conversion:
+field_visit_start_time
+field_visit_end_time
+observed_date_time
+observed_date_time_start
+observed_date_time_end
+anaylzed_date_time
+lab_arrival_date_time
+lab_prepared_date_time
 
-The way that WR reads dates and time from AQS bulk data export accounts for any valid UTC offset. AQS allows for offset from -23:59 to +23:59 as such WR must be the same.
+During the copying process, each timestamp value is validated to ensure it conforms to the ISO 8601 standard. If a timestamp is found to be invalid it is automaticalyy transformed into a valid timestamp before written to database. 
+Example Input: 2026-03-05T16:00-16:05  
+Output: 2026-03-05T16:00:00-07:00 
+In the example the invalid timezone offset is corrected and the timestamp is reformatted into a valid ISO 8601 representation.
+
+The transformation is performed using Miller, a command-line tool that can process and transform CSV data as it is streamed. As each row is processed:
+	Timestamp fields are validated.
+	Invalid timestamp values are converted into a valid ISO 8601 format.
+	The corrected timestamp is parsed and stored in the database as a TIMESTAMPTZ value, ensuring consistent UTC-based storage.
+This approach allows data synchronization to continue successfully.
 
 ---
 ## Environment Configuration
