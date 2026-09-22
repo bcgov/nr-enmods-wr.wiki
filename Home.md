@@ -275,7 +275,7 @@ Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 ### Weekly Observation Data Sync
 
-Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
+Runs weekly on a configurable schedule (as of Sept 27 2026: Sunday at noon Pacific Time):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -315,7 +315,7 @@ Runs weekly on a configurable schedule (typical: Sunday 1 AM Pacific Time):
 **Key Details:**
 
 - **Trigger:** Cron schedule via NestJS `@nestjs/schedule` module
-- **Frequency:** Weekly (configurable, default: Sunday 1 AM PT)
+- **Frequency:** Weekly (configurable, as of Sept 27 2026, every Sunday at noon Pacific Time)
 - **Data Source:** CSV files in AWS S3 bucket
 - **Destination:** PostgreSQL observation tables + materialized views
 - **Atomicity:** Zero-downtime atomic table swap
