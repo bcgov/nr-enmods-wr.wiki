@@ -275,7 +275,11 @@ Runs daily on a configurable schedule (default: 2 AM Pacific Time):
 
 ### Weekly Observation Data Sync
 
-Runs weekly on a configurable schedule (as of Sept 27 2026: Sunday at noon Pacific Time):
+Runs on a configurable schedule (as of October 14, 2026: every Sunday, Monday and Wednesday at 11pm).
+
+AQI starts their export of the AQS database on Fridays at 8pm. Typically the export is complete by Saturday, however, it could take as long as Monday 8pm to finish. When this data sync job runs, if the file from AQI has not been updated since the last run, it will safely close and exit in 30 seconds, taking minimal resources.
+
+This schedule allows for fresh data in WR every Monday morning when the export is ready as usual. The two backup runs on Monday night and Wednesday night allow for the full time of the job to run, and any debugging to happen by AQI, respectively. We expect that the Sunday night run will be the usual successful one with the other two nights exiting early due to no new data.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -315,7 +319,7 @@ Runs weekly on a configurable schedule (as of Sept 27 2026: Sunday at noon Pacif
 **Key Details:**
 
 - **Trigger:** Cron schedule via NestJS `@nestjs/schedule` module
-- **Frequency:** Weekly (configurable, as of Sept 27 2026, every Sunday at noon Pacific Time)
+- **Frequency:** Three times per week (11pm on Sundays, Mondays and Wednesdays)
 - **Data Source:** CSV files in AWS S3 bucket
 - **Destination:** PostgreSQL observation tables + materialized views
 - **Atomicity:** Zero-downtime atomic table swap
